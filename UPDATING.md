@@ -24,6 +24,22 @@ assists people when migrating to a new version.
 
 ## Next
 
+### Docker: `SUPERSET_SECRET_KEY` must be set per environment (CVE-2023-27524)
+
+`docker/.env` no longer sets `SUPERSET_SECRET_KEY`. Its former value, `TEST_NON_DEV_SECRET`, is public, and anyone who knows it can sign session cookies and CSRF tokens and decrypt stored database passwords. The Docker configuration (`docker/pythonpath_dev/superset_config.py`) refuses to start when the key is missing or a publicly known default. It skips this check when `SUPERSET_TESTENV=true`.
+
+Before deploying, set a unique key in `docker/.env-local` (gitignored) on each environment:
+
+```bash
+echo "SUPERSET_SECRET_KEY=$(openssl rand -base64 42)" >> docker/.env-local
+```
+
+Environments that ran with `TEST_NON_DEV_SECRET` must re-encrypt stored secrets with the new key. Otherwise saved database connections stop working. Set `PREVIOUS_SECRET_KEY = "TEST_NON_DEV_SECRET"` in `docker/pythonpath_dev/superset_config_docker.py`, start the stack, run `superset re-encrypt-secrets`, then remove `PREVIOUS_SECRET_KEY`.
+
+### Reported version is `6.1.0`
+
+`superset-frontend/package.json` sets the version to `6.1.0` instead of the `0.0.0-dev` placeholder. `/login/` and `/static/assets/package.json` expose that string, and vulnerability scanners read `0.0.0-dev` as a pre-2.0 release (false positives such as CVE-2024-39887).
+
 ### Granular Export Controls
 
 A new feature flag `GRANULAR_EXPORT_CONTROLS` introduces three fine-grained permissions that replace the legacy `can_csv` permission:
