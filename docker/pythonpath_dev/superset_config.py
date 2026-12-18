@@ -31,6 +31,8 @@ from redis import Redis
 from datetime import timedelta
 
 from superset.security.session_validation import SessionValidationSecurityManager  # noqa: F401
+from superset.utils.core import is_test
+from superset.utils.secret_key import assert_secret_key_is_safe, UnsafeSecretKeyError
 
 logger = logging.getLogger()
 
@@ -187,27 +189,21 @@ CUSTOM_SECURITY_MANAGER = SessionValidationSecurityManager
 
 
 # --- SECRET_KEY GUARD (CVE-2023-27524) ---
-# Refuse to start with a missing or publicly known SECRET_KEY. Superset's own
-# check only rejects its placeholder key, and only outside debug mode, while
+# Refuse to start with a missing, publicly known or short SECRET_KEY. Superset's
+# own check only rejects its placeholder key, and only outside debug mode, while
 # docker/.env sets FLASK_DEBUG=true. A public key lets anyone sign session
 # cookies and CSRF tokens and decrypt stored database passwords.
 # Set a unique random key per environment in docker/.env-local (gitignored).
-_PUBLIC_SECRET_KEYS = {
-    "",
-    "CHANGE_ME_TO_A_COMPLEX_RANDOM_SECRET",
-    "TEST_NON_DEV_SECRET",
-    "thisISaSECRET_1234",
-    "YOUR_OWN_RANDOM_GENERATED_SECRET_KEY",
-    "\2\1thisismyscretkey\1\2\\e\\y\\y\\h",
-}
-_EFFECTIVE_SECRET_KEY = globals().get("SECRET_KEY") or os.getenv(
-    "SUPERSET_SECRET_KEY", ""
-)
-_IS_TEST_ENV = os.getenv("SUPERSET_TESTENV", "false").lower() == "true"
-if _EFFECTIVE_SECRET_KEY in _PUBLIC_SECRET_KEYS and not _IS_TEST_ENV:
+try:
+    assert_secret_key_is_safe(
+        globals().get("SECRET_KEY") or os.getenv("SUPERSET_SECRET_KEY"),
+        is_test_env=is_test(),
+    )
+except UnsafeSecretKeyError as ex:
     logger.error(
-        "Refusing to start: SUPERSET_SECRET_KEY is missing or a publicly known "
-        "default (CVE-2023-27524). Set a unique value in docker/.env-local, e.g. "
-        'echo "SUPERSET_SECRET_KEY=$(openssl rand -base64 42)" >> docker/.env-local'
+        "Refusing to start: %s (CVE-2023-27524). Set a unique value in "
+        'docker/.env-local, e.g. echo "SUPERSET_SECRET_KEY=$(openssl rand '
+        '-base64 42)" >> docker/.env-local',
+        ex,
     )
     sys.exit(1)
