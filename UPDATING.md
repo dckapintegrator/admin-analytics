@@ -22,6 +22,46 @@ under the License.
 This file documents any backwards-incompatible changes in Superset and
 assists people when migrating to a new version.
 
+## DCKAP fork changes
+
+Changes specific to this fork. They are kept apart from upstream's sections so upstream merges stay clean.
+
+### Docker: `SUPERSET_SECRET_KEY` must be set per environment (CVE-2023-27524)
+
+`docker/.env` no longer sets `SUPERSET_SECRET_KEY`. Its former value, `TEST_NON_DEV_SECRET`, is public, and anyone who knows it can sign session cookies and CSRF tokens and decrypt stored database passwords. The Docker configuration (`docker/pythonpath_dev/superset_config.py`) refuses to start when the key is missing, a publicly known default, or shorter than 32 characters (check in `superset/utils/secret_key.py`). It skips this check, with a warning, when `SUPERSET_TESTENV` is true.
+
+Before deploying, set a unique key in `docker/.env-local` (gitignored) on each environment:
+
+```bash
+echo "SUPERSET_SECRET_KEY=$(openssl rand -base64 42)" >> docker/.env-local
+```
+
+An environment that already uses its own key shorter than 32 characters must replace it, and re-encrypt stored secrets as described below.
+
+Environments that ran with `TEST_NON_DEV_SECRET` must re-encrypt stored secrets with the new key, or saved database connections stop working. Re-encrypt before starting the stack: `superset-init` reads the stored connections and fails with `Invalid decryption key` while they are still encrypted with the old key.
+
+Rotating the key also invalidates existing REST API access and refresh tokens, because `JWT_SECRET_KEY` is not set and flask-jwt-extended falls back to `SECRET_KEY`. API clients and integrations must log in again via `/api/v1/security/login`. Database OAuth logins in progress during the rotation must be restarted. Tell integration owners before rotating on each environment.
+
+```bash
+# 1. Let the re-encryption read values encrypted with the old key (gitignored file)
+echo 'PREVIOUS_SECRET_KEY = "TEST_NON_DEV_SECRET"' >> docker/pythonpath_dev/superset_config_docker.py
+# 2. Rebuild, then re-encrypt in a one-off container
+docker compose -f docker-compose-non-dev.yml build
+docker compose -f docker-compose-non-dev.yml run --rm --entrypoint "" superset-init superset re-encrypt-secrets
+# 3. Remove PREVIOUS_SECRET_KEY from superset_config_docker.py, then start the stack
+docker compose -f docker-compose-non-dev.yml up -d
+```
+
+`superset re-encrypt-secrets` used to find no encrypted columns and report success without changing anything. It scanned `db.metadata`, while Superset's models are registered on Flask-AppBuilder's `Model.metadata`. This fork includes the upstream fix, apache/superset#39390.
+
+`GUEST_TOKEN_JWT_SECRET` still has Superset's public default. It signs embedded-dashboard guest tokens, so set a unique value per environment before enabling the `EMBEDDED_SUPERSET` feature flag.
+
+### Reported version is `6.0.0`
+
+`superset-frontend/package.json` sets the version to `6.0.0` instead of the `0.0.0-dev` placeholder. `/login/` and `/static/assets/package.json` expose that string, and vulnerability scanners read `0.0.0-dev` as a pre-2.0 release (false positives such as CVE-2024-39887). `6.0.0` is the last upstream release this code contains: it is upstream `master` from after 6.0.0 but lacks part of the 6.1.0 release branch, so it must not claim `6.1.0`.
+
+CVE-2024-39887 is fixed in this code by `DISALLOWED_SQL_FUNCTIONS`, enforced in `superset/sql_lab.py`. If a scanner still reports it, record it as a scanner exception that points to that fix.
+
 ## Next
 
 ### Granular Export Controls
