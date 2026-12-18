@@ -108,6 +108,9 @@ jobs:
           export SUPERSET_BUILD_TARGET=${{ matrix.build_preset }}
           # This should reuse the CACHED image built in the previous steps
           docker compose build superset-init --build-arg DEV_MODE=false --build-arg INCLUDE_CHROMIUM=false
+          # docker/.env sets no SECRET_KEY and superset_config.py refuses to start
+          # without one, so generate a throwaway key for this check.
+          echo "SUPERSET_SECRET_KEY=$(openssl rand -base64 42)" > docker/.env-local
           docker compose up superset-init --exit-code-from superset-init
 
   docker-compose-image-tag:
@@ -137,4 +140,7 @@ jobs:
         if: steps.check.outputs.docker
         shell: bash
         run: |
+          # docker/.env sets no SECRET_KEY and superset_config.py refuses to start
+          # without one, so generate a throwaway key for this check.
+          echo "SUPERSET_SECRET_KEY=$(openssl rand -base64 42)" > docker/.env-local
           docker compose -f docker-compose-image-tag.yml up superset-init --exit-code-from superset-init

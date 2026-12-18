@@ -40,6 +40,8 @@ An environment that already uses its own key shorter than 32 characters must rep
 
 Environments that ran with `TEST_NON_DEV_SECRET` must re-encrypt stored secrets with the new key, or saved database connections stop working. Re-encrypt before starting the stack: `superset-init` reads the stored connections and fails with `Invalid decryption key` while they are still encrypted with the old key.
 
+Rotating the key also invalidates existing REST API access and refresh tokens, because `JWT_SECRET_KEY` is not set and flask-jwt-extended falls back to `SECRET_KEY`. API clients and integrations must log in again via `/api/v1/security/login`. Database OAuth logins in progress during the rotation must be restarted. Tell integration owners before rotating on each environment.
+
 ```bash
 # 1. Let the re-encryption read values encrypted with the old key (gitignored file)
 echo 'PREVIOUS_SECRET_KEY = "TEST_NON_DEV_SECRET"' >> docker/pythonpath_dev/superset_config_docker.py
@@ -51,6 +53,8 @@ docker compose -f docker-compose-non-dev.yml up -d
 ```
 
 `superset re-encrypt-secrets` used to find no encrypted columns and report success without changing anything. It scanned `db.metadata`, while Superset's models are registered on Flask-AppBuilder's `Model.metadata`. This fork includes the upstream fix, apache/superset#39390.
+
+`GUEST_TOKEN_JWT_SECRET` still has Superset's public default. It signs embedded-dashboard guest tokens, so set a unique value per environment before enabling the `EMBEDDED_SUPERSET` feature flag.
 
 ### Reported version is `6.0.0`
 
